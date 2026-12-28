@@ -133,15 +133,61 @@ def test_quartile_uses_percentiles_of_the_peer_scores(own: int, quartile: int) -
     assert result.practices[-1].cells[OVERALL].quartile == quartile
 
 
-def test_eleventh_category_moves_to_others_and_absent_peers_count_as_zero() -> None:
+def test_eleventh_category_moves_to_others() -> None:
     parts = [
         survey([("Own", [7])] * (12 - i) + [("A", [7])] * 2, f"{i}-", SurveyPractice=f"P{i:02d}")
         for i in range(12)
     ]
-    counts = category_counts(pd.concat(parts), "SurveyPractice", "Own", peer_count=4)
+    counts = category_counts(pd.concat(parts), "SurveyPractice", "Own")
     assert [item.name for item in counts] == [f"P{i:02d}" for i in range(10)] + ["Others"]
-    assert counts[0] == CategoryCount("P00", 12, 14 / 4)
-    assert counts[-1] == CategoryCount("Others", 2 + 1, (3 + 4) / 4)
+    assert counts[0] == CategoryCount("P00", 12, 14 / 2)
+    assert counts[-1] == CategoryCount("Others", 2 + 1, (3 + 4) / 2)
+
+
+@pytest.mark.parametrize("own_others", ["Others", "Other", "OTHERS"])
+def test_survey_practice_named_others_does_not_use_one_of_the_ten_places(own_others: str) -> None:
+    names = [f"P{i:02d}" for i in range(12)]
+    parts = [
+        survey([("Own", [7])] * (20 - i), f"{i}-", SurveyPractice=name)
+        for i, name in enumerate([names[0], own_others, *names[1:]])
+    ]
+    counts = category_counts(pd.concat(parts), "SurveyPractice", "Own")
+    assert [item.name for item in counts] == [*names[:10], "Others"]
+    assert counts[-1].carrier == 19 + 9 + 8  # Its own 19, then P10 and P11
+
+
+def test_charts_and_cards_average_only_the_carriers_present_in_the_category() -> None:
+    rows = pd.concat(
+        [
+            survey([("Own", [7])] * 5 + [("A", [7])] * 3, "M"),
+            survey([("A", [7])] * 4 + [("B", [7])] * 2, "E", SurveyPractice="Energy"),
+            survey([("C", [7])], "S", SurveyPractice="Surety", SurveySegment="Large"),
+        ]
+    )
+    result = report(rows)
+    assert result is not None
+    assert result.counts["SurveyPractice"] == (
+        CategoryCount("Marine", 5, 8 / 2),
+        CategoryCount("Energy", 0, 6 / 2),
+        CategoryCount("Surety", 0, 1),
+    )
+    assert result.counts["SurveySegment"] == (
+        CategoryCount("Risk", 5, 14 / 3),
+        CategoryCount("Large", 0, 1),
+    )
+    marine, risk = result.cards[:2]
+    assert (marine.name, marine.peer_share) == ("Marine", 100 * (8 / 2) / 8)
+    assert (risk.name, risk.peer_share) == ("Risk", 100 * (14 / 3) / 14)
+
+
+def test_grouped_practices_count_each_present_carrier_once() -> None:
+    parts = [survey([("Own", [7])] * 9, f"{i}-", SurveyPractice=f"P{i:02d}") for i in range(10)]
+    parts += [
+        survey([("A", [7])] * 4 + [("B", [7])], "X", SurveyPractice="X"),
+        survey([("A", [7])] * 3, "Y", SurveyPractice="Y"),
+    ]
+    counts = category_counts(pd.concat(parts), "SurveyPractice", "Own")
+    assert counts[-1] == CategoryCount("Others", 0, 8 / 2)
 
 
 def test_card_shares_and_role_when_there_is_one_city() -> None:

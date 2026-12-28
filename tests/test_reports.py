@@ -148,8 +148,9 @@ def test_deck_numbers_match_the_raw_files(batch: Path) -> None:
     ):
         if name != "Others":
             assert count == own.loc[own["SurveyPractice"] == name, "ResponseID"].nunique()
-            total = peers.loc[peers["SurveyPractice"] == name, "ResponseID"].nunique()
-            assert average == pytest.approx(total / 7, abs=0.501)
+            present = peers[peers["SurveyPractice"] == name]
+            total, carriers = present["ResponseID"].nunique(), present["Carrier"].nunique()
+            assert average == pytest.approx(total / carriers, abs=0.501)
     assert sum(practices.series[0].values) == 140
 
     slide6 = package_text(deck)
@@ -159,9 +160,29 @@ def test_deck_numbers_match_the_raw_files(batch: Path) -> None:
     totals = raw.groupby("SurveyPractice")["ResponseID"].nunique()
     top = own.groupby("SurveyPractice")["ResponseID"].nunique().sort_values().index[-1]
     share = 100 * own.loc[own["SurveyPractice"] == top, "ResponseID"].nunique() / totals[top]
-    in_peers = peers.loc[peers["SurveyPractice"] == top, "ResponseID"].nunique()
+    present = peers[peers["SurveyPractice"] == top]
+    average = present["ResponseID"].nunique() / present["Carrier"].nunique()
     assert f"Footprint {share:.1f}%" in slide6
-    assert f"Peer Average: {100 * in_peers / 7 / totals[top]:.1f}%" in slide6
+    assert f"Peer Average: {100 * average / totals[top]:.1f}%" in slide6
+
+    checked = set()
+    for chart in charts(deck, 7):
+        bars, line = chart.plots[0].series[0].values, chart.plots[1].series[0].values
+        names = list(chart.plots[0].categories)
+        column = next(
+            c
+            for c in ("SurveyRole", "SurveySegment", "Level5Descr")
+            if set(names) - {"Others", "Not specified"} <= set(peers[c])
+        )
+        checked.add(column)
+        for name, count, average in zip(names, bars, line, strict=True):
+            if name in {"Others", "Not specified"}:
+                continue
+            present = peers[peers[column] == name]
+            assert count == own.loc[own[column] == name, "ResponseID"].nunique()
+            expected_average = present["ResponseID"].nunique() / present["Carrier"].nunique()
+            assert average == pytest.approx(expected_average, abs=0.501)
+    assert len(checked) == 3
 
     last = table(deck, 18)[-1]
     assert last[:3] == ["All Lines", str(raw["ResponseID"].nunique()), "140"]

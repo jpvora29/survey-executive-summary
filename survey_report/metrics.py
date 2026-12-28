@@ -11,6 +11,7 @@ from survey_report.data import NOT_SPECIFIED, SurveyData, count_responses
 MIN_RESPONSES = 5
 MAX_CATEGORIES = 10
 OTHERS = "Others"
+OTHERS_NAMES = frozenset({"other", "others"})  # The survey can have a category of its own
 ALL_LINES = "All Lines"
 CLAIMS_PRACTICE = "claims"
 OVERALL = "Overall"
@@ -117,33 +118,31 @@ def _visible_score(rows: pd.DataFrame, carrier: str) -> PeerScore | None:
     return result if result and result.responses >= MIN_RESPONSES else None
 
 
-def _responses(rows: pd.DataFrame, column: str, carrier: str) -> dict[str, tuple[int, int]]:
-    """Responses per category: (carrier, whole peer set).
+def _responses(rows: pd.DataFrame, column: str, carrier: str) -> dict[str, tuple[int, float]]:
+    """Per category: carrier responses, and the average over peers with a response in it.
 
-    Responses are unique per carrier, then added up across the peer set. Categories come
+    Responses are unique per carrier. The carrier is one of its own peers. Categories come
     by carrier count, highest first, then alphabetical.
     """
     counts = rows.groupby([column, "Carrier"])["ResponseID"].nunique().unstack(fill_value=0)
     own = {str(name): int(count) for name, count in counts[carrier].items()}
-    everyone = {str(name): int(count) for name, count in counts.sum(axis=1).items()}
+    averages = counts.sum(axis=1) / counts.gt(0).sum(axis=1)
+    average = {str(name): float(value) for name, value in averages.items()}
     return {
-        name: (own[name], everyone[name])
+        name: (own[name], average[name])
         for name in sorted(own, key=lambda n: (-own[n], n.casefold()))
     }
 
 
-def category_counts(
-    rows: pd.DataFrame, column: str, carrier: str, peer_count: int
-) -> tuple[CategoryCount, ...]:
+def category_counts(rows: pd.DataFrame, column: str, carrier: str) -> tuple[CategoryCount, ...]:
     counts = _responses(rows, column, carrier)
     if len(counts) > MAX_CATEGORIES:
-        kept = list(counts)[:MAX_CATEGORIES]
+        named = [name for name in counts if name.casefold() not in OTHERS_NAMES]
+        kept = named[:MAX_CATEGORIES]
         grouped = rows[column].where(rows[column].isin(kept), OTHERS)
         counts = _responses(rows.assign(**{column: grouped}), column, carrier)
         counts[OTHERS] = counts.pop(OTHERS)  # Always last, whatever its size
-    return tuple(
-        CategoryCount(name, own, everyone / peer_count) for name, (own, everyone) in counts.items()
-    )
+    return tuple(CategoryCount(name, own, average) for name, (own, average) in counts.items())
 
 
 def without_blanks(names: Iterable[str]) -> list[str]:
@@ -152,19 +151,17 @@ def without_blanks(names: Iterable[str]) -> list[str]:
     return [name for name in names if name not in (NOT_SPECIFIED, OTHERS)] or names
 
 
-def _top_card(
-    market: pd.DataFrame, rows: pd.DataFrame, column: str, carrier: str, peer_count: int
-) -> KpiCard:
+def _top_card(market: pd.DataFrame, rows: pd.DataFrame, column: str, carrier: str) -> KpiCard:
     """`market` holds every carrier in the country and `rows` only the peer set."""
     counts = _responses(rows, column, carrier)
     name = without_blanks(counts)[0]
-    own, everyone = counts[name]
+    own, average = counts[name]
     total = count_responses(market[market[column] == name])
     return KpiCard(
         name=name,
         responses=own,
         share=100 * own / total,
-        peer_share=100 * everyone / peer_count / total,
+        peer_share=100 * average / total,
     )
 
 
@@ -295,13 +292,10 @@ def build_report(
         country_participants=participants,
         country_share=100 * responses / participants,
         cards=tuple(
-            _top_card(market, current, column, carrier, len(peers))
+            _top_card(market, current, column, carrier)
             for column in ("SurveyPractice", "SurveySegment", last_card)
         ),
-        counts={
-            column: category_counts(current, column, carrier, len(peers))
-            for column in chart_columns
-        },
+        counts={column: category_counts(current, column, carrier) for column in chart_columns},
         score_slides=_score_slides(current, carrier, sections),
         practices=tuple(row for row in rows if row),
     )
