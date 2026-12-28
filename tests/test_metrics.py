@@ -152,8 +152,17 @@ def test_card_shares_and_role_when_there_is_one_city() -> None:
     assert result.country_participants == 10
     assert result.country_share == 50  # 5 of the country's 10 responses
     practice = result.cards[0]
-    assert (practice.name, practice.share, practice.peer_share) == ("Marine", 60, 40)
+    assert (practice.name, practice.share, practice.peer_share) == ("Marine", 75, 50)
     assert result.cards[2].name == "Client"  # Role, because Lima is the only city
+
+
+def test_card_share_counts_carriers_outside_the_peer_set() -> None:
+    rows = survey([("Own", [7])] * 5 + [("A", [7])] * 3 + [("Outside", [7])] * 12)
+    data = SurveyData(rows, rows.iloc[0:0], {("Peru", "Own"): frozenset({"Own", "A"})})
+    result = build_report(data, "Peru", "Own", SECTIONS)
+    assert result is not None
+    card = result.cards[0]
+    assert (card.share, card.peer_share) == (25, 20)  # 5 of 20, and an average of 4 of 20
 
 
 @pytest.mark.parametrize(
@@ -207,7 +216,7 @@ def test_blank_city_is_not_a_city_and_is_never_the_headline() -> None:
     result = report(pd.concat([lima, blank]))
     assert result is not None
     assert [card.name for card in result.cards] == ["Marine", "Risk", "Client"]
-    assert result.cards[1].share == 30  # Blank answers still count in the total
+    assert result.cards[1].share == 100  # All of the country's Risk responses
     sentence = composition(result.counts["SurveySegment"], "Own", result.responses)
     assert sentence[0][0] == "Risk"
 

@@ -12,7 +12,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
-from survey_report.data import NOT_SPECIFIED, Config, Issue, SurveyData
+from survey_report.data import NOT_SPECIFIED, Config, Issue, SurveyData, is_excluded
 from survey_report.metrics import (
     ALL_LINES,
     CLAIMS_PRACTICE,
@@ -119,7 +119,7 @@ def find_gaps(
             missing_from_overall = overall is not None and section not in overall.items
             add([9, slide] if missing_from_overall else [slide], "Section", section, count, reason)
             continue
-        listed = set(group.loc[group["Section"] == section, "Attribute"])
+        listed = set(group.loc[(group["Section"] == section) & ~is_excluded(group), "Attribute"])
         for attribute in sorted(listed - set(content.items), key=str.casefold):
             count = _scored(rows[rows["Attribute"] == attribute])
             add([slide], "Attribute", f"{section}: {attribute}", count, _reason(count))

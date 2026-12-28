@@ -40,8 +40,8 @@ class CategoryCount:
 class KpiCard:
     name: str
     responses: int
-    share: float
-    peer_share: float
+    share: float  # The carrier's part of all responses in the category in the country
+    peer_share: float  # The same for the average peer
 
 
 @dataclass(frozen=True)
@@ -152,16 +152,19 @@ def without_blanks(names: Iterable[str]) -> list[str]:
     return [name for name in names if name not in (NOT_SPECIFIED, OTHERS)] or names
 
 
-def _top_card(rows: pd.DataFrame, column: str, carrier: str) -> KpiCard:
+def _top_card(
+    market: pd.DataFrame, rows: pd.DataFrame, column: str, carrier: str, peer_count: int
+) -> KpiCard:
+    """`market` holds every carrier in the country and `rows` only the peer set."""
     counts = _responses(rows, column, carrier)
     name = without_blanks(counts)[0]
     own, everyone = counts[name]
-    totals = rows.groupby("Carrier")["ResponseID"].nunique()
+    total = int(market.loc[market[column] == name, "ResponseID"].nunique())
     return KpiCard(
         name=name,
         responses=own,
-        share=100 * own / int(totals[carrier]),
-        peer_share=100 * everyone / int(totals.sum()),
+        share=100 * own / total,
+        peer_share=100 * everyone / peer_count / total,
     )
 
 
@@ -293,7 +296,7 @@ def build_report(
         country_participants=participants,
         country_share=100 * responses / participants,
         cards=tuple(
-            _top_card(current, column, carrier)
+            _top_card(market, current, column, carrier, len(peers))
             for column in ("SurveyPractice", "SurveySegment", last_card)
         ),
         counts={

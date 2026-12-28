@@ -32,6 +32,13 @@ class DataError(Exception):
     """The inputs cannot produce a correct report. The message says what to fix."""
 
 
+# Attributes left out of every score, by section. Upper and lower case do not matter.
+EXCLUDED_ATTRIBUTES = {
+    "Underwriting": "Global Capabilities",
+    "Policy Administration": "Global Service Standards",
+}
+
+
 @dataclass(frozen=True)
 class Config:
     survey_year: int
@@ -100,6 +107,12 @@ def load_config(path: Path) -> Config:
         raise DataError(f"{path.name}: 'sections' must list slides 11 to 16.")
     if not config.template.is_file():
         raise DataError(f"The template was not found: {config.template}")
+    try:
+        config.template.open("rb").close()
+    except PermissionError as error:
+        raise DataError(
+            f"{config.template.name} is open in another program. Close it and run again."
+        ) from error
     return config
 
 
@@ -175,6 +188,16 @@ def _peer_sets(peers: pd.DataFrame) -> dict[tuple[str, str], frozenset[str]]:
     }
 
 
+def is_excluded(rows: pd.DataFrame) -> pd.Series:
+    """Mark the rows of the attributes that no report uses."""
+    excluded = pd.Series(False, index=rows.index)
+    for section, attribute in EXCLUDED_ATTRIBUTES.items():
+        excluded |= (rows["Section"].str.casefold() == section.casefold()) & (
+            rows["Attribute"].str.casefold() == attribute.casefold()
+        )
+    return excluded
+
+
 def _find_issues(
     current: pd.DataFrame,
     prior: pd.DataFrame,
@@ -186,6 +209,14 @@ def _find_issues(
     issues = []
     if unmatched := set(current["SurveyPractice"]) - set(listed_practices):
         issues.append(Issue(f"Practices not in the peer file: {', '.join(sorted(unmatched))}."))
+    left_out = set(current.loc[is_excluded(current), "Section"])
+    for section, attribute in EXCLUDED_ATTRIBUTES.items():
+        if section not in left_out:
+            text = (
+                f"'{attribute}' should be left out of {section}, but the {year} survey file has "
+                "no such attribute. If it is spelled differently, it is still in the scores."
+            )
+            issues.append(Issue(text))
     if prior.empty:
         issues.append(Issue("No prior-year file is set, so every YoY value shows '-'."))
     else:
@@ -250,6 +281,9 @@ def load_data(config: Config) -> SurveyData:
             "Section names in the config and the survey data do not match: "
             f"{', '.join(sorted(unknown))}."
         )
+    # Blank the scores instead of dropping the rows, so that response counts do not change.
+    current = current.assign(Score=current["Score"].mask(is_excluded(current)))
+    prior = prior.assign(Score=prior["Score"].mask(is_excluded(prior)))
     sets = _peer_sets(peers)
     practices = known["SurveyPractice"].values()
     issues = _find_issues(current, prior, sets, list(practices), config.survey_year)

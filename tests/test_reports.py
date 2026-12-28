@@ -20,6 +20,16 @@ from survey_report.deck import write_deck
 from survey_report.metrics import build_report
 
 ROOT = Path(__file__).parent.parent
+
+
+def read_raw(year: int) -> pd.DataFrame:
+    """The survey file without the two attributes that the reports leave out."""
+    raw = pd.read_csv(ROOT / "test_data" / f"{year} Processed Data.csv")
+    left_out = raw["Attribute"].isin(["Global Capabilities", "Global Service Standards"])
+    assert left_out.any()
+    return raw[~left_out]
+
+
 FULL = {
     "Argentina": ["01", "02", "03", "05", "07 A_B"],
     "Brazil": ["01", "02", "07 A_B"],
@@ -111,7 +121,7 @@ def test_no_deck_leaks_peers_emails_authors_or_placeholders(batch: Path) -> None
 
 def test_deck_numbers_match_the_raw_files(batch: Path) -> None:
     """Recalculate from the CSV with separate code, then compare with what the slides show."""
-    raw = pd.read_csv(ROOT / "test_data" / "2026 Processed Data.csv")
+    raw = read_raw(2026)
     raw = raw[raw["SurveyCountry"] == "Argentina"]
     raw["Carrier"] = raw["Carrier"].str.strip().str.title()
     own = raw[raw["Carrier"] == "Test Carrier 01"]
@@ -146,17 +156,33 @@ def test_deck_numbers_match_the_raw_files(batch: Path) -> None:
     assert f"{raw['ResponseID'].nunique()} Total Survey Participants" in slide6
     assert slide6.count("Total Survey Participants") == 1
 
+    totals = raw.groupby("SurveyPractice")["ResponseID"].nunique()
+    top = own.groupby("SurveyPractice")["ResponseID"].nunique().sort_values().index[-1]
+    share = 100 * own.loc[own["SurveyPractice"] == top, "ResponseID"].nunique() / totals[top]
+    in_peers = peers.loc[peers["SurveyPractice"] == top, "ResponseID"].nunique()
+    assert f"Footprint {share:.1f}%" in slide6
+    assert f"Peer Average: {100 * in_peers / 7 / totals[top]:.1f}%" in slide6
+
     last = table(deck, 18)[-1]
     assert last[:3] == ["All Lines", str(raw["ResponseID"].nunique()), "140"]
     assert last[3] == "+20"
     assert float(last[4]) == pytest.approx(own["Score"].mean(), abs=0.0501)
 
 
+def test_left_out_attributes_appear_nowhere(batch: Path) -> None:
+    for slide, left_out in ((11, "Global Capabilities"), (13, "Global Service Standards")):
+        for name in decks(batch):
+            for chart in charts(batch / "output" / name, slide):
+                assert left_out not in list(chart.plots[0].categories)
+    gaps = summary(batch)["Not populated"]
+    assert not [gap for gap in gaps if "Global" in str(gap["Item"])]
+
+
 def test_practice_tables_match_the_raw_files_exactly(batch: Path) -> None:
     """Every score, arrow and rank on slides 18, 20 and 21, recalculated separately."""
     frames = {}
     for year in (2025, 2026):
-        frame = pd.read_csv(ROOT / "test_data" / f"{year} Processed Data.csv")
+        frame = read_raw(year)
         frame["Carrier"] = frame["Carrier"].str.strip().str.title()
         in_scope = (frame["SurveyCountry"] == "Argentina") & (frame["Carrier"] != "Test Carrier 08")
         frames[year] = frame[in_scope]
@@ -214,7 +240,7 @@ def test_practice_tables_match_the_raw_files_exactly(batch: Path) -> None:
 
 
 def test_ranking_colors_follow_the_percentiles_of_the_raw_scores(batch: Path) -> None:
-    raw = pd.read_csv(ROOT / "test_data" / "2026 Processed Data.csv").dropna(subset="Score")
+    raw = read_raw(2026).dropna(subset="Score")
     raw["Carrier"] = raw["Carrier"].str.strip().str.title()
     raw = raw[(raw["SurveyCountry"] == "Argentina") & (raw["Carrier"] != "Test Carrier 08")]
     sections = [
@@ -310,7 +336,7 @@ def test_summary_lists_carriers_without_a_peer_list(batch: Path, tmp_path: Path)
         issues = summary(folder)["Issues"]
         return {(i["Country"], i["Carrier"]) for i in issues if "No report" in i["Issue"]}
 
-    raw = pd.read_csv(ROOT / "test_data" / "2026 Processed Data.csv")
+    raw = read_raw(2026)
     raw["Carrier"] = raw["Carrier"].str.strip().str.title()
     counts = raw.groupby(["SurveyCountry", "Carrier"])["ResponseID"].nunique()
     peers = pd.read_excel(ROOT / "test_data" / "Peer Practice Data.xlsx")
