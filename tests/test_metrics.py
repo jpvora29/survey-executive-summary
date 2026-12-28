@@ -180,14 +180,35 @@ def test_charts_and_cards_average_only_the_carriers_present_in_the_category() ->
     assert (risk.name, risk.peer_share) == ("Risk", 100 * (14 / 3) / 14)
 
 
+@pytest.mark.parametrize("offices", [4, 5, 6, 12])
+def test_office_chart_shows_the_top_five_without_others(offices: int) -> None:
+    parts = [
+        survey([("Own", [7])] * (20 - i) + [("A", [7])], f"{i}-", Level5Descr=f"City {i:02d}")
+        for i in range(offices)
+    ]
+    result = report(pd.concat(parts))
+    assert result is not None
+    shown = [item.name for item in result.counts["Level5Descr"]]
+    assert shown == [f"City {i:02d}" for i in range(min(offices, 5))]
+
+
 def test_grouped_practices_count_each_present_carrier_once() -> None:
     parts = [survey([("Own", [7])] * 9, f"{i}-", SurveyPractice=f"P{i:02d}") for i in range(10)]
     parts += [
-        survey([("A", [7])] * 4 + [("B", [7])], "X", SurveyPractice="X"),
+        survey([("Own", [7])] + [("A", [7])] * 4 + [("B", [7])], "X", SurveyPractice="X"),
         survey([("A", [7])] * 3, "Y", SurveyPractice="Y"),
     ]
     counts = category_counts(pd.concat(parts), "SurveyPractice", "Own")
-    assert counts[-1] == CategoryCount("Others", 0, 8 / 2)
+    assert counts[-1] == CategoryCount("Others", 1, 9 / 3)
+
+
+@pytest.mark.parametrize("last", ["X", "Others"])
+def test_others_is_left_out_when_the_carrier_has_no_responses_in_it(last: str) -> None:
+    names = [f"P{i:02d}" for i in range(10)]
+    parts = [survey([("Own", [7])] * 2, f"{name}-", SurveyPractice=name) for name in names]
+    parts.append(survey([("A", [7])] * 4, "X", SurveyPractice=last))
+    counts = category_counts(pd.concat(parts), "SurveyPractice", "Own")
+    assert [item.name for item in counts] == names
 
 
 def test_card_shares_and_role_when_there_is_one_city() -> None:

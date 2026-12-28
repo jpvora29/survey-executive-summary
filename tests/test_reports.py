@@ -175,6 +175,10 @@ def test_deck_numbers_match_the_raw_files(batch: Path) -> None:
             if set(names) - {"Others", "Not specified"} <= set(peers[c])
         )
         checked.add(column)
+        if column == "Level5Descr":
+            offices = own.groupby(column)["ResponseID"].nunique().sort_values(ascending=False)
+            assert len(names) == min(5, peers[column].nunique())
+            assert list(bars)[: len(offices)] == list(offices)[:5]
         for name, count, average in zip(names, bars, line, strict=True):
             if name in {"Others", "Not specified"}:
                 continue

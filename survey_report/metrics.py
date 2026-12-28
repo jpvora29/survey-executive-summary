@@ -10,6 +10,7 @@ from survey_report.data import NOT_SPECIFIED, SurveyData, count_responses
 
 MIN_RESPONSES = 5
 MAX_CATEGORIES = 10
+MAX_OFFICES = 5
 OTHERS = "Others"
 OTHERS_NAMES = frozenset({"other", "others"})  # The survey can have a category of its own
 ALL_LINES = "All Lines"
@@ -135,6 +136,7 @@ def _responses(rows: pd.DataFrame, column: str, carrier: str) -> dict[str, tuple
 
 
 def category_counts(rows: pd.DataFrame, column: str, carrier: str) -> tuple[CategoryCount, ...]:
+    """Ten named categories, then Others, which is left out if the carrier has none in it."""
     counts = _responses(rows, column, carrier)
     if len(counts) > MAX_CATEGORIES:
         named = [name for name in counts if name.casefold() not in OTHERS_NAMES]
@@ -142,7 +144,11 @@ def category_counts(rows: pd.DataFrame, column: str, carrier: str) -> tuple[Cate
         grouped = rows[column].where(rows[column].isin(kept), OTHERS)
         counts = _responses(rows.assign(**{column: grouped}), column, carrier)
         counts[OTHERS] = counts.pop(OTHERS)  # Always last, whatever its size
-    return tuple(CategoryCount(name, own, average) for name, (own, average) in counts.items())
+    return tuple(
+        CategoryCount(name, own, average)
+        for name, (own, average) in counts.items()
+        if own or name.casefold() not in OTHERS_NAMES
+    )
 
 
 def without_blanks(names: Iterable[str]) -> list[str]:
@@ -274,6 +280,8 @@ def build_report(
     own_cities = set(current.loc[current["Carrier"] == carrier, "Level5Descr"]) - {NOT_SPECIFIED}
     last_card = "Level5Descr" if len(own_cities) > 1 else "SurveyRole"
     chart_columns = ("SurveyPractice", "SurveyRole", "SurveySegment", "Level5Descr")
+    counts = {column: category_counts(current, column, carrier) for column in chart_columns}
+    counts["Level5Descr"] = counts["Level5Descr"][:MAX_OFFICES]  # The rest are not grouped
 
     rows = []
     for practice in sorted(set(current["SurveyPractice"]), key=str.casefold):
@@ -295,7 +303,7 @@ def build_report(
             _top_card(market, current, column, carrier)
             for column in ("SurveyPractice", "SurveySegment", last_card)
         ),
-        counts={column: category_counts(current, column, carrier) for column in chart_columns},
+        counts=counts,
         score_slides=_score_slides(current, carrier, sections),
         practices=tuple(row for row in rows if row),
     )
