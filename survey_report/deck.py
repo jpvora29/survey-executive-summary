@@ -3,6 +3,7 @@
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from copy import deepcopy
 from math import floor
+from operator import attrgetter
 from pathlib import Path
 from typing import Any
 
@@ -231,7 +232,7 @@ def _fill_demographics(slide: Slide, report: Report) -> None:
             for shape in _shapes(slide.shapes)
             if shape.has_text_frame and "XX.X" in shape.text_frame.text and shape.height < Pt(30)
         ),
-        key=lambda shape: shape.left,
+        key=attrgetter("left"),
     )
     # Find every text before changing any, because a carrier name could match a later search.
     boxes = [_find_text(slide, text) for text in ("*Carrier Name*", "CE/CM", "RM", "New York")]
@@ -382,11 +383,13 @@ def _write_cell(cell: Any, text: str, fill: str | None = None, font: str | None 
         cell._tc.tcPr.replace(blank, _color(fill))
 
 
+def _row_count(table: Any) -> int:
+    return len(table.rows)
+
+
 def _practice_table(slide: Slide, count: int) -> Any:
     """Resize the table to `count` rows below the header, the last one being All Lines."""
-    table = max(
-        (shape.table for shape in slide.shapes if shape.has_table), key=lambda t: len(t.rows)
-    )
+    table = max((shape.table for shape in slide.shapes if shape.has_table), key=_row_count)
     body = [row._tr for row in list(table.rows)[1:]]
     # Copy a row with text in every cell, because a blank cell has no format to reuse.
     pattern = next(
@@ -402,7 +405,7 @@ def _practice_table(slide: Slide, count: int) -> Any:
         row.getparent().remove(row)
     if count > TABLE_ROWS:
         for row in list(table.rows)[1:]:
-            row.height = int(row.height * TABLE_ROWS / count)
+            row.height = row.height * TABLE_ROWS // count
     return table
 
 

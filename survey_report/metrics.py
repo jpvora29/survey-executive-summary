@@ -6,7 +6,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 import pandas as pd
 
-from survey_report.data import NOT_SPECIFIED, SurveyData
+from survey_report.data import NOT_SPECIFIED, SurveyData, count_responses
 
 MIN_RESPONSES = 5
 MAX_CATEGORIES = 10
@@ -108,7 +108,7 @@ def score(rows: pd.DataFrame, carrier: str) -> PeerScore | None:
         peer_avg=float(scored["Score"].mean()),  # Pooled: total of scores / number of scores
         peer_high=float(by_carrier.max()),
         peer_low=float(by_carrier.min()),
-        responses=int(own["ResponseID"].nunique()),
+        responses=count_responses(own),
     )
 
 
@@ -159,7 +159,7 @@ def _top_card(
     counts = _responses(rows, column, carrier)
     name = without_blanks(counts)[0]
     own, everyone = counts[name]
-    total = int(market.loc[market[column] == name, "ResponseID"].nunique())
+    total = count_responses(market[market[column] == name])
     return KpiCard(
         name=name,
         responses=own,
@@ -193,21 +193,22 @@ def _score_slides(
     return slides
 
 
-def _averages(rows: pd.DataFrame) -> pd.Series:
+def _averages(rows: pd.DataFrame) -> dict[str, float]:
     """Average score of each carrier that has one."""
     means = rows[rows["Score"].notna()].groupby("Carrier")["Score"].mean()
-    return means.map(lambda mean: xl_round(mean, 9))
+    return {str(name): xl_round(float(mean), 9) for name, mean in means.items()}
 
 
-def _ranks(averages: pd.Series) -> pd.Series:
+def _rank(averages: Mapping[str, float], carrier: str) -> int:
     """The highest average is rank 1. Ties share the better rank."""
-    return averages.rank(ascending=False, method="min").astype(int)
+    return 1 + sum(average > averages[carrier] for average in averages.values())
 
 
-def _quartile(averages: pd.Series, carrier: str) -> int:
+def _quartile(averages: Mapping[str, float], carrier: str) -> int:
     """1 to 4, from the 75th, 50th and 25th percentiles, as in Excel's QUARTILE.INC."""
-    cutoffs = averages.quantile([0.75, 0.5, 0.25])
-    return 1 + sum(bool(averages[carrier] < xl_round(cutoff, 9)) for cutoff in cutoffs)
+    scores = pd.Series(list(averages.values()))
+    cutoffs = [xl_round(float(scores.quantile(share)), 9) for share in (0.75, 0.5, 0.25)]
+    return 1 + sum(averages[carrier] < cutoff for cutoff in cutoffs)
 
 
 def _cell(current: pd.DataFrame, prior: pd.DataFrame, carrier: str) -> Cell | None:
@@ -216,15 +217,14 @@ def _cell(current: pd.DataFrame, prior: pd.DataFrame, carrier: str) -> Cell | No
         return None
     before = score(prior, carrier)
     averages = _averages(current)
-    ranks = _ranks(averages)
-    rank = int(ranks[carrier])
+    rank = _rank(averages, carrier)
     return Cell(
         score=now,
         yoy=difference(now.carrier, before.carrier) if before else None,
         rank=rank,
-        last_rank=int(ranks.max()),
+        last_rank=max(_rank(averages, name) for name in averages),
         quartile=_quartile(averages, carrier),
-        change=int(_ranks(_averages(prior))[carrier]) - rank if before else None,
+        change=_rank(_averages(prior), carrier) - rank if before else None,
     )
 
 
@@ -236,10 +236,10 @@ def _practice_row(
     carrier: str,
     sections: Mapping[int, str],
 ) -> PracticeRow | None:
-    responses = int(current.loc[current["Carrier"] == carrier, "ResponseID"].nunique())
+    responses = count_responses(current[current["Carrier"] == carrier])
     if responses < MIN_RESPONSES:
         return None
-    before = int(prior.loc[prior["Carrier"] == carrier, "ResponseID"].nunique())
+    before = count_responses(prior[prior["Carrier"] == carrier])
     cells = {OVERALL: _cell(current, prior, carrier)}
     for section in sections.values():
         cells[section] = _cell(
@@ -247,7 +247,7 @@ def _practice_row(
         )
     return PracticeRow(
         name=name,
-        total_responses=int(market["ResponseID"].nunique()),
+        total_responses=count_responses(market),
         responses=responses,
         yoy_responses=responses - before if before else None,
         cells={section: cell for section, cell in cells.items() if cell},
@@ -257,8 +257,7 @@ def _practice_row(
 def response_counts(data: SurveyData, country: str, carrier: str) -> tuple[int, int]:
     """Unique responses for the carrier, and everyone who took part in the country."""
     market = data.current[data.current["SurveyCountry"] == country]
-    own = market.loc[market["Carrier"] == carrier, "ResponseID"]
-    return int(own.nunique()), int(market["ResponseID"].nunique())
+    return count_responses(market[market["Carrier"] == carrier]), count_responses(market)
 
 
 def build_report(

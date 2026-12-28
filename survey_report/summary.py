@@ -12,7 +12,14 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
-from survey_report.data import NOT_SPECIFIED, Config, Issue, SurveyData, is_excluded
+from survey_report.data import (
+    NOT_SPECIFIED,
+    Config,
+    Issue,
+    SurveyData,
+    count_responses,
+    is_excluded,
+)
 from survey_report.metrics import (
     ALL_LINES,
     CLAIMS_PRACTICE,
@@ -58,7 +65,7 @@ AddGap = Callable[[Iterable[int], str, str, int | None, str], None]
 
 
 def _scored(rows: pd.DataFrame) -> int:
-    return int(rows.loc[rows["Score"].notna(), "ResponseID"].nunique())
+    return count_responses(rows[rows["Score"].notna()])
 
 
 def _reason(responses: int, what: str = "scored response") -> str:
@@ -140,7 +147,7 @@ def _add_practice_gaps(
     for practice in sorted(set(group["SurveyPractice"]) - shown, key=str.casefold):
         if practice.casefold() == CLAIMS_PRACTICE:
             continue  # Never has a row, by design
-        count = int(own.loc[own["SurveyPractice"] == practice, "ResponseID"].nunique())
+        count = count_responses(own[own["SurveyPractice"] == practice])
         add(ALL_TABLES, "Practice row", practice, count, _reason(count, "response"))
 
     has_prior = report.practices[-1].yoy_responses is not None  # The last row is All Lines

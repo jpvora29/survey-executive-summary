@@ -25,6 +25,7 @@ TEXT_COLUMNS = (
     "Section",
     "Attribute",
 )
+SURVEY_COLUMNS = (*TEXT_COLUMNS, "Score", "Survey_Year")
 PEER_COLUMNS = ("Country", "Carrier", "Overall Peers", "Practice Group")
 
 
@@ -116,15 +117,23 @@ def load_config(path: Path) -> Config:
     return config
 
 
+def count_responses(rows: pd.DataFrame) -> int:
+    """Unique responses. A response has one row per question, so never count rows."""
+    return len(set(rows["ResponseID"]))
+
+
+def _is_survey_column(column: str) -> bool:
+    return column in SURVEY_COLUMNS
+
+
 def _read_survey(path: Path, year: int) -> pd.DataFrame:
-    columns = [*TEXT_COLUMNS, "Score", "Survey_Year"]
     frame = None
     # Excel saves CSV files as cp1252 unless UTF-8 is chosen.
     for encoding in ("utf-8-sig", "cp1252"):
         try:
             frame = pd.read_csv(
                 path,
-                usecols=lambda column: column in columns,
+                usecols=_is_survey_column,
                 dtype=str,
                 keep_default_na=False,
                 encoding=encoding,
@@ -136,7 +145,7 @@ def _read_survey(path: Path, year: int) -> pd.DataFrame:
             raise DataError(f"{path.name} is not a readable CSV file: {error}") from error
     if frame is None:
         raise DataError(f"{path.name} is not a readable CSV file.")
-    if missing := [column for column in columns if column not in frame.columns]:
+    if missing := [column for column in SURVEY_COLUMNS if column not in frame.columns]:
         raise DataError(f"{path.name} is missing columns: {', '.join(missing)}.")
 
     frame = frame[pd.to_numeric(frame["Survey_Year"], errors="coerce") == year].copy()
@@ -145,22 +154,27 @@ def _read_survey(path: Path, year: int) -> pd.DataFrame:
 
     for column in TEXT_COLUMNS:
         frame[column] = frame[column].str.split().str.join(" ")
-    if blank := int((frame[["ResponseID", "Carrier", "SurveyCountry"]] == "").any(axis=1).sum()):
+    is_blank = (frame[["ResponseID", "Carrier", "SurveyCountry"]] == "").any(axis=1)
+    if blank := len(frame[is_blank]):
         raise DataError(f"{path.name} has {blank} rows with no ResponseID, Carrier or country.")
 
     score = pd.to_numeric(frame["Score"].str.strip(), errors="coerce")
-    if unreadable := int((score.isna() & (frame["Score"].str.strip() != "")).sum()):
+    if unreadable := len(frame[score.isna() & (frame["Score"].str.strip() != "")]):
         raise DataError(f"{path.name} has {unreadable} scores that are not numbers.")
-    if outside := int((score.notna() & ~score.between(1, 9)).sum()):
+    if outside := len(frame[score.notna() & ~score.between(1, 9)]):
         raise DataError(f"{path.name} has {outside} scores outside the 1 to 9 scale.")
     frame["Score"] = score
     return frame.drop(columns="Survey_Year")
 
 
+def _most_common(names: pd.Series) -> str:
+    return str(names.value_counts().index[0])
+
+
 def _unify(column: pd.Series, preferred: Mapping[str, str]) -> pd.Series:
     """Give every spelling of a name one form: the preferred one, else the most common."""
     keys = column.map(_key)
-    common = column.groupby(keys).agg(lambda names: names.value_counts().index[0])
+    common = column.groupby(keys).agg(_most_common)
     names: dict[str, str] = {str(k): str(v) for k, v in common.items()}
     names |= {**preferred, "": NOT_SPECIFIED}
     return keys.map(names)
@@ -258,9 +272,9 @@ def load_data(config: Config) -> SurveyData:
         "SurveyPractice": {_key(name): name for name in peers["Practice Group"] if name},
         "Section": {_key(name): name for name in config.sections.values()},
     }
-    peers["Country"] = peers["Country"].map(lambda name: known["SurveyCountry"][_key(name)])
+    peers["Country"] = [known["SurveyCountry"][_key(name)] for name in peers["Country"]]
     for column in ("Carrier", "Overall Peers"):
-        peers[column] = peers[column].map(lambda name: known["Carrier"].get(_key(name), ""))
+        peers[column] = [known["Carrier"].get(_key(name), "") for name in peers[column]]
 
     current = _read_survey(config.survey, config.survey_year)
     if config.prior_survey is None:
