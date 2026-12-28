@@ -1,0 +1,32 @@
+[project]
+name = "survey-report"
+version = "0.1.0"
+description = "Creates carrier executive summary decks from survey data"
+requires-python = ">=3.11"
+dependencies = ["openpyxl", "pandas", "python-pptx", "pyyaml"]
+
+[dependency-groups]
+dev = ["mypy", "pandas-stubs", "pytest", "ruff", "types-pyyaml", "types-openpyxl"]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 100
+extend-exclude = ["instructions", "test_data"]
+
+[tool.ruff.lint]
+select = ["B", "E", "F", "I", "RUF", "SIM", "UP"]
+
+[tool.mypy]
+strict = true
+untyped_calls_exclude = ["pptx"]  # python-pptx has no type information
+files = ["survey_report", "tests"]
+
+[[tool.mypy.overrides]]
+module = ["pptx.*", "lxml.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

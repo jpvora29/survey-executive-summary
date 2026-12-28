@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+output/
+template/
+test_data/
+instructions/
+.claude/
+CLAUDE.md
+sample/
+config.yaml

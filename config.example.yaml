@@ -1,0 +1,30 @@
+# Copy this file to config.yaml, then fill in your own values. Git ignores config.yaml.
+# Settings for the executive summary reports. Review every value here each survey year.
+# Relative paths start from the folder that holds this file.
+
+survey_year: 2026
+
+files:
+  survey: "test_data/2026 Processed Data.csv"
+  prior_survey: "test_data/2025 Processed Data.csv"
+  peers: "test_data/Peer Practice Data.xlsx"
+  template: "template/Executive Summary_V8.pptx"
+  output: "output"
+
+slide1:
+  date: "Q2, 2027"
+
+slide4:
+  participants: "0,000+"
+  response_rate: "00.0%"
+  duration: "00 days"
+  gwp: "00.0%"
+
+# Slide number: exact name of the section in the survey data's Section column.
+sections:
+  11: "Underwriting"
+  12: "Client Focus"
+  13: "Policy Administration"
+  14: "Claims - Claims Professionals"
+  15: "Claims - Non-Claims Professionals"
+  16: "Loss Control"
