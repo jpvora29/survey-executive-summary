@@ -257,6 +257,33 @@ def test_ranking_colors_follow_the_percentiles_of_the_raw_scores(batch: Path) ->
     assert len(seen) >= 5
 
 
+def test_version_7_template_gives_the_same_report_without_its_comment(
+    batch: Path, tmp_path: Path
+) -> None:
+    config = write_config(tmp_path)
+    text = config.read_text(encoding="utf-8")
+    config.write_text(text.replace("Summary_V8", "Summary_V7"), encoding="utf-8")
+    options = ["--country", "Argentina", "--carrier", "Test Carrier 02"]
+    assert main(["--config", str(config), *options]) == 0
+    name = "output/Argentina/Test Carrier 02 - Executive Summary.pptx"
+    with zipfile.ZipFile(tmp_path / name) as package:
+        assert not [part for part in package.namelist() if "omment" in part]
+        assert b"commentRel" not in b"".join(
+            package.read(part) for part in package.namelist() if part.startswith("ppt/slides/")
+        )
+
+    def texts(path: Path, slide: int) -> list[str]:
+        shapes = Presentation(str(path)).slides[slide - 1].shapes
+        found = []
+        for shape in shapes:
+            members = shape.shapes if hasattr(shape, "shapes") else [shape]
+            found += [m.text_frame.text for m in members if getattr(m, "has_text_frame", False)]
+        return found
+
+    for slide in (6, 9, 11, 16):
+        assert texts(tmp_path / name, slide) == texts(batch / name, slide)
+
+
 def summary(folder: Path) -> dict[str, list[dict[str, Any]]]:
     """Each sheet of the only run summary, as one dictionary per row."""
     (path,) = (folder / "output").glob("Run Summary*.xlsx")

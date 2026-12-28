@@ -30,6 +30,7 @@ Slide = Any
 Shape = Any
 
 DYNAMIC_SLIDES = (1, 4, 6, 7, 9, 11, 12, 13, 14, 15, 16, 18, 20, 21)
+FOOTER = "peer carrier average vs. "  # Slide 6. A sample carrier name follows it
 DIVIDERS = {8: (9,), 10: (11, 12, 13, 14, 15, 16)}
 CLAIMS_PROFESSIONALS_SLIDE = 14
 MAX_TEXT_RIGHT = Inches(12.83)  # Right margin of the template
@@ -228,15 +229,17 @@ def _fill_demographics(slide: Slide, report: Report) -> None:
         (
             shape
             for shape in _shapes(slide.shapes)
-            if shape.has_text_frame and "XX.X%" in shape.text_frame.text and shape.height < Pt(30)
+            if shape.has_text_frame and "XX.X" in shape.text_frame.text and shape.height < Pt(30)
         ),
         key=lambda shape: shape.left,
     )
     # Find every text before changing any, because a carrier name could match a later search.
     boxes = [_find_text(slide, text) for text in ("*Carrier Name*", "CE/CM", "RM", "New York")]
-    footer = _find_text(slide, "SAMPLE CARRIER").text_frame.paragraphs[0]
+    footer = _find_text(slide, FOOTER).text_frame.paragraphs[0]
     if len(pills) != len(boxes):
-        raise TemplateError("Slide 6 should have four cards.")
+        raise TemplateError(
+            f"Slide 6 should have four cards, each with a box showing 'XX.X%'. Found {len(pills)}."
+        )
 
     heading, count, note = boxes[0].text_frame.paragraphs
     _set_runs(heading, [report.carrier])
@@ -260,7 +263,7 @@ def _fill_demographics(slide: Slide, report: Report) -> None:
 
     _fit(headings, pill_width, largest=26)
 
-    _set_runs(footer, [footer.text.replace("SAMPLE CARRIER", report.carrier)])
+    _set_runs(footer, [footer.text.partition(FOOTER)[0] + FOOTER + report.carrier])
     frame = next(shape for shape in _shapes(slide.shapes) if getattr(shape, "has_chart", False))
     chart = frame.chart
     _widen_legend(chart, frame.width, report.carrier)
@@ -298,7 +301,7 @@ def _fill_scores(slide: Slide, content: ScoreSlide, carrier: str) -> None:
     _set_runs(box.text_frame.paragraphs[0], [f"{xl_round(overall.carrier, 1):.1f}"])
     scope = "overall performance" if content.slide == 9 else title
     if content.slide != 9:
-        heading = _find_text(slide, "Carrier vs. Peer Score").text_frame.paragraphs[0]
+        heading = _find_text(slide, " vs. Peer Score").text_frame.paragraphs[0]
         _set_runs(heading, [f"{carrier} vs. Peer Score"])
     text = _find_text(slide, "Performance is above peer average").text_frame.paragraphs[0]
     _set_runs(text, [observations(content, carrier, scope)])
@@ -455,7 +458,7 @@ def _keep_slides(presentation: Any, keep: Collection[int]) -> None:
 
 
 def _remove_personal_details(presentation: Any) -> None:
-    """Clear the author, past commenters and the preview picture of the unfilled template."""
+    """Clear the author, comments, commenters and the preview of the unfilled template."""
     presentation.core_properties.author = ""
     presentation.core_properties.last_modified_by = ""
     part = presentation.part
@@ -463,6 +466,13 @@ def _remove_personal_details(presentation: Any) -> None:
         key for key, rel in part.rels.items() if rel.reltype.lower().endswith("authors")
     ]:
         part.rels.pop(rel_id)
+    for slide in presentation.slides:
+        rels = slide.part.rels
+        for rel_id in [key for key, rel in rels.items() if rel.reltype.endswith("/comments")]:
+            rels.pop(rel_id)
+            for link in slide._element.xpath(f'//*[local-name()="commentRel"][@r:id="{rel_id}"]'):
+                extension = link.getparent()
+                extension.getparent().remove(extension)
     package = part.package._rels
     for rel_id in [key for key, rel in package.items() if rel.reltype.endswith("/thumbnail")]:
         package.pop(rel_id)
